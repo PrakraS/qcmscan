@@ -25,7 +25,11 @@ class MainWindow(QMainWindow):
         self.con = con
         self.sombre = db.get_setting(con, "theme", "clair") == "sombre"
         self.setWindowTitle("QCMScan")
-        self.resize(1180, 760)
+        # taille initiale bornée par l'écran (portable à 150 % : 1280×752
+        # pixels logiques disponibles)
+        dispo = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1180, int(dispo.width() * 0.95)),
+                    min(760, int(dispo.height() * 0.92)))
 
         central = QWidget()
         lay = QHBoxLayout(central)

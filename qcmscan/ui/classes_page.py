@@ -5,9 +5,9 @@ import csv
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog,
                                QHBoxLayout, QInputDialog, QLabel,
-                               QListWidget, QListWidgetItem, QSplitter,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QWidget)
+                               QListWidget, QListWidgetItem, QMenu,
+                               QSplitter, QTableWidget, QTableWidgetItem,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import db
 from .widgets import (ROLE_META, ListeDeuxLignes, bouton, confirmer,
@@ -35,7 +35,7 @@ class ClassesPage(QWidget):
         self.liste.currentItemChanged.connect(self.charger_classe)
         glay.addWidget(self.liste, 1)
         glay.addWidget(ligne_boutons(
-            bouton("Nouvelle classe", "primaire", self.nouvelle_classe),
+            bouton("Nouvelle", "primaire", self.nouvelle_classe),
             bouton("Renommer", on_click=self.renommer),
             bouton("Supprimer", "danger", self.supprimer_classe)))
         split.addWidget(gauche)
@@ -61,11 +61,17 @@ class ClassesPage(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setColumnWidth(0, 220)
         dlay.addWidget(self.table, 1)
+        importer = QToolButton()
+        importer.setText("Importer")
+        importer.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(importer)
+        menu.addAction("Un fichier CSV…", self.importer_csv)
+        menu.addAction("Coller depuis un tableur", self.coller)
+        importer.setMenu(menu)
         dlay.addWidget(ligne_boutons(
             bouton("Ajouter un élève", on_click=self.ajouter_eleve),
-            bouton("Supprimer la sélection", on_click=self.supprimer_eleves),
-            bouton("Importer un CSV…", on_click=self.importer_csv),
-            bouton("Coller une liste", on_click=self.coller),
+            bouton("Retirer", on_click=self.supprimer_eleves),
+            importer,
             bouton("Enregistrer la liste", "primaire", self.enregistrer)))
         self.compteur = QLabel("")
         self.compteur.setObjectName("sousTitre")

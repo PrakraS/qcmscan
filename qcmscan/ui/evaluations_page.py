@@ -192,10 +192,14 @@ class EvaluationsPage(QWidget):
         self.table.setColumnWidth(2, 60)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         cold.addWidget(self.table, 1)
-        cold.addWidget(ligne_boutons(
+        actions = QHBoxLayout()
+        actions.addWidget(ligne_boutons(
             bouton("Retirer", on_click=self.retirer_questions),
             bouton("Monter", on_click=lambda: self.deplacer(-1)),
-            bouton("Descendre", on_click=lambda: self.deplacer(1))))
+            bouton("Descendre", on_click=lambda: self.deplacer(1))), 1)
+        self.total = QLabel("")
+        actions.addWidget(self.total)
+        cold.addLayout(actions)
 
         bareme = QHBoxLayout()
         bareme.addWidget(QLabel("Points par question"))
@@ -209,6 +213,9 @@ class EvaluationsPage(QWidget):
                               "dans la colonne Points.")
         self.coefs.toggled.connect(self._toggle_coefs)
         bareme.addWidget(self.coefs)
+        bareme.addStretch()
+        cold.addLayout(bareme)
+        bareme = QHBoxLayout()
         self.malus_actif = QCheckBox("Points négatifs")
         self.malus_actif.setToolTip(
             "Une mauvaise réponse ou plusieurs cases cochées retirent le "
@@ -224,8 +231,6 @@ class EvaluationsPage(QWidget):
         self.malus_actif.toggled.connect(self.malus.setEnabled)
         bareme.addWidget(self.malus)
         bareme.addStretch()
-        self.total = QLabel("")
-        bareme.addWidget(self.total)
         cold.addLayout(bareme)
         lay.addLayout(cold, 3)
 
