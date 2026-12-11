@@ -21,13 +21,21 @@ enseignants. Tout en français : interface, commentaires, commits.
 
 ## Commandes
 
-- Lancer : `python main.py` (ou `QCMScan.pyw` sans console).
-- Tests : `python tests/test_pipeline.py` (synthétique, rapide) et
-  `python tests/test_generation.py` (boucle réelle, exige pdflatex).
-  `tests/test_latexgen.py` demande pytest.
+- Lancer : `python main.py` (ou `QCMScan.pyw` sans console). Sur un
+  poste où `python` ouvre le Microsoft Store, utiliser `py`.
+- Dépendances de dev : `pip install -r requirements-dev.txt` (pytest).
+- Tests : `python -m pytest -q` lance tout : notation (`test_grading`),
+  base et migrations (`test_db`), OMR (`test_omr`), mises à jour
+  (`test_maj`), LaTeX (`test_latexgen`) et les deux boucles de bout en
+  bout (`test_pipeline` synthétique, `test_generation` réelle, sautée
+  sans pdflatex). Les deux dernières restent lançables seules.
+- CI : `tests.yml` à chaque push (Windows : pytest + `--autotest` ;
+  Linux : `test_generation` avec TeX Live). `release.yml` relance les
+  tests avant de construire.
 - Publier : monter `__version__` dans `qcmscan/version.py`, committer,
   `git tag vX.Y.Z && git push && git push --tags` — le workflow
-  `release.yml` construit, teste (`--autotest`) et publie.
+  `release.yml` teste, construit, vérifie `--autotest`, publie
+  l'installateur **et son empreinte `.sha256`** (exigée par `maj.py`).
 
 ## Conventions et pièges
 
@@ -48,6 +56,17 @@ enseignants. Tout en français : interface, commentaires, commits.
 - pdflatex : toujours `creationflags=_SANS_CONSOLE` (sinon fenêtres de
   console en cascade sous .pyw) ; paquets des questions dans
   `PAQUETS_QUESTIONS` (chargés pour les copies ET l'aperçu).
+- Nouvelle colonne ou table : ajouter la migration dans `_migrer()` ;
+  `test_db.py` compare le schéma d'une base de la v1.0.0 migrée à
+  celui d'une base neuve et échoue si une migration manque.
+- `cv2.imwrite`/`cv2.imread` échouent en silence sur un chemin non
+  ASCII (profil Windows « Hélène ») : encoder avec `cv2.imencode` et
+  écrire les octets en Python.
+- `omr.analyser_pdfs` analyse les pages en parallèle (threads) ; seul
+  le fil appelant touche la base et pdfium (non réentrant).
+- Tout `Worker` (QThread) est attendu à la sortie
+  (`Worker.attendre_tous`) : un QThread détruit en cours d'exécution
+  fait planter Python (0xC0000409).
 - Vérifier les changements sur une **copie** de la base réelle
   (`%APPDATA%\QCMScan\qcmscan.db`), jamais dessus directement ; pour
   l'OMR, monkeypatcher `omr.scans_dir` et `paths.sujets_root`.

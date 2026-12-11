@@ -195,5 +195,10 @@ def main():
     print("\nPIPELINE COMPLET : OK")
 
 
+def test_pipeline_complet():
+    """Point d'entrée pytest (le script reste lançable seul)."""
+    main()
+
+
 if __name__ == "__main__":
     main()

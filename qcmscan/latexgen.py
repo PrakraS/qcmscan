@@ -97,6 +97,22 @@ PAQUETS_QUESTIONS = r"""\usepackage[T1]{fontenc}
 \usepackage{tkz-tab}
 \usepackage{graphicx}"""
 
+# L'aperçu de l'éditeur se passe des paquets lourds (≈ 0,6 s sur ~1,8 s de
+# compilation) quand la question n'en a visiblement pas besoin. Le motif
+# est volontairement large : tikz charge aussi xcolor, d'où « color ».
+# Les copies, elles, chargent toujours PAQUETS_QUESTIONS en entier.
+_PAQUETS_LOURDS = (r"\usepackage{tikz}", r"\usepackage{tkz-tab}")
+_BESOIN_TIKZ = re.compile(r"tikz|tkz|pgf|color", re.IGNORECASE)
+
+
+def paquets_apercu(*textes: str) -> str:
+    """Préambule de l'aperçu : complet si un des textes peut utiliser
+    TikZ, tkz-tab ou les couleurs, allégé sinon."""
+    if any(_BESOIN_TIKZ.search(t or "") for t in textes):
+        return PAQUETS_QUESTIONS
+    return "\n".join(l for l in PAQUETS_QUESTIONS.splitlines()
+                     if l.strip() not in _PAQUETS_LOURDS)
+
 
 def _preambule() -> str:
     m = C.MARK_MM
@@ -448,8 +464,9 @@ def compiler_apercu(con, enonce, reponses, workdir: Path) -> Path:
         lettre = chr(65 + j)
         coche = r"$\boxtimes$" if correcte else r"$\square$"
         corps.append(rf"{coche}~\textbf{{{lettre}.}}~{texte}\par\vspace{{1mm}}")
+    paquets = paquets_apercu(enonce, *(t for t, _c in reponses))
     src = (r"\documentclass[preview,border=8pt,varwidth=160mm]{standalone}"
-           "\n" + PAQUETS_QUESTIONS + "\n\\begin{document}\n"
+           "\n" + paquets + "\n\\begin{document}\n"
            + "\n".join(corps) + "\n\\end{document}\n")
     (workdir / "apercu.tex").write_text(src, encoding="utf-8")
     r = subprocess.run(

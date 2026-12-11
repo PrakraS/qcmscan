@@ -71,9 +71,23 @@ class Worker(QThread):
     done = Signal(object)
     error = Signal(str)
 
+    # Fils lancés et pas encore terminés : à attendre avant de quitter,
+    # car un QThread détruit en pleine exécution fait planter Python à
+    # la sortie (0xC0000409), par exemple pendant la vérification des
+    # mises à jour.
+    _actifs = set()
+
     def __init__(self, fn, *args, **kwargs):
         super().__init__()
         self._fn, self._args, self._kwargs = fn, args, kwargs
+        Worker._actifs.add(self)
+        self.finished.connect(lambda: Worker._actifs.discard(self))
+
+    @classmethod
+    def attendre_tous(cls, delai_ms=8000):
+        """Laisse finir les traitements en cours (appelé à la sortie)."""
+        for w in list(cls._actifs):
+            w.wait(delai_ms)
 
     def run(self):
         try:

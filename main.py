@@ -9,6 +9,7 @@ from qcmscan import db
 from qcmscan.paths import db_path
 from qcmscan.ui import theme
 from qcmscan.ui.mainwindow import MainWindow
+from qcmscan.ui.widgets import Worker
 
 
 def _verifier_pdflatex(con, fenetre):
@@ -51,10 +52,13 @@ def main():
         from pathlib import Path
         Path(tempfile.gettempdir(),
              "qcmscan_autotest.txt").write_text(f"OK {__version__}")
+        Worker.attendre_tous()
         return
     fenetre.show()
     _verifier_pdflatex(con, fenetre)
-    sys.exit(app.exec())
+    code = app.exec()
+    Worker.attendre_tous()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

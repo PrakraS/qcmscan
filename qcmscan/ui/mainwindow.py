@@ -89,7 +89,7 @@ class MainWindow(QMainWindow):
         if resultat is None:
             return
         self._maj = resultat
-        version, _ = resultat
+        version = resultat[0]
         self.b_version.setText(f"Version {version} disponible  ↗")
         self.b_version.setToolTip(
             "Une nouvelle version est disponible : cliquer pour la "
@@ -102,7 +102,7 @@ class MainWindow(QMainWindow):
         self.b_version.clicked.connect(self._lancer_maj)
 
     def _lancer_maj(self):
-        version, url = self._maj
+        version, url, url_empreinte = self._maj
         if not getattr(sys, "frozen", False) or not url.endswith(".exe"):
             webbrowser.open(url)         # depuis les sources : navigateur
             return
@@ -115,7 +115,8 @@ class MainWindow(QMainWindow):
         self.b_version.setEnabled(False)
         destination = Path(tempfile.gettempdir(),
                            f"QCMScan-Setup-{version}.exe")
-        self._dl = Worker(maj.telecharger, url, destination)
+        self._dl = Worker(maj.telecharger, url, destination,
+                          url_empreinte=url_empreinte)
         self._dl.progress.connect(self.b_version.setText)
         self._dl.done.connect(self._maj_telechargee)
         self._dl.error.connect(self._maj_echec)
@@ -127,7 +128,7 @@ class MainWindow(QMainWindow):
 
     def _maj_echec(self, msg):
         self.b_version.setEnabled(True)
-        version, _ = self._maj
+        version = self._maj[0]
         self.b_version.setText(f"Version {version} disponible  ↗")
         erreur(self, "Mise à jour",
                f"Téléchargement impossible : {msg}\n"

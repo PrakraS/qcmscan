@@ -2,7 +2,26 @@
 
 import pytest
 
-from qcmscan.latexgen import LatexError, verifier_texte_question
+from qcmscan.latexgen import (PAQUETS_QUESTIONS, LatexError, paquets_apercu,
+                              verifier_texte_question)
+
+
+def test_apercu_allege_sans_tikz():
+    p = paquets_apercu(r"Soit $f(x)=x^2$.", "$2x$", "$x$")
+    assert r"\usepackage{tikz}" not in p
+    assert r"\usepackage{tkz-tab}" not in p
+    assert r"\usepackage{amsmath,amssymb}" in p
+
+
+@pytest.mark.parametrize("enonce, reponse", [
+    (r"\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}", "a"),
+    (r"\tikz \draw (0,0) circle (1);", "a"),
+    (r"\begin{tikzpicture}\tkzTabInit{$x$/1}{$0$,$1$}\end{tikzpicture}", "a"),
+    ("Énoncé", r"\textcolor{red}{rouge}"),
+    ("Énoncé", r"\pgfmathparse{2+2}\pgfmathresult"),
+])
+def test_apercu_complet_si_tikz_ou_couleur(enonce, reponse):
+    assert paquets_apercu(enonce, reponse) == PAQUETS_QUESTIONS
 
 
 def test_ampersand_literal_is_reported():

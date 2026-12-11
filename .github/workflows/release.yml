@@ -21,7 +21,10 @@ jobs:
           python-version: "3.12"
 
       - name: Dépendances
-        run: pip install -r requirements.txt pyinstaller
+        run: pip install -r requirements-dev.txt pyinstaller
+
+      - name: Tests (sans pdflatex)
+        run: python -m pytest -q -rs
 
       - name: Cohérence tag / version.py
         shell: pwsh
@@ -53,8 +56,20 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
             /DMyAppVersion=$ver installateur\qcmscan.iss
 
+      # Empreinte vérifiée par l'application avant d'exécuter une mise à
+      # jour téléchargée (qcmscan/maj.py) : ne pas retirer ce fichier.
+      - name: Empreinte SHA-256
+        shell: pwsh
+        run: |
+          $exe = "installateur/Output/QCMScan-Setup.exe"
+          $h = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$h  QCMScan-Setup.exe" | Out-File -Encoding ascii -NoNewline "$exe.sha256"
+          Get-Content "$exe.sha256"
+
       - name: Publication de la release
         uses: softprops/action-gh-release@v2
         with:
-          files: installateur/Output/QCMScan-Setup.exe
+          files: |
+            installateur/Output/QCMScan-Setup.exe
+            installateur/Output/QCMScan-Setup.exe.sha256
           generate_release_notes: true

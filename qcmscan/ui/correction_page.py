@@ -375,6 +375,12 @@ class CorrectionPage(QWidget):
                 f"⚠ {rapport['autre_generation']} page(s) d'une "
                 "génération antérieure du sujet ignorée(s) : le sujet a "
                 "été régénéré depuis l'impression de ces copies.")
+        if rapport.get("marqueur_reconstitue"):
+            n = len(rapport["marqueur_reconstitue"])
+            msg.append(
+                f"{n} page(s) au marqueur de coin rogné ou masqué, "
+                "reconstitué à partir des trois autres "
+                "(vérifiez-les dans les copies annotées).")
         if rapport["pages_ignorees"]:
             details = " ; ".join(f"{ref} ({raison})" for ref, raison
                                  in rapport["pages_ignorees"][:8])

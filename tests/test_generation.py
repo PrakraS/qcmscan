@@ -154,5 +154,18 @@ def main():
     print("\nGÉNÉRATION + CORRECTION RÉELLES : OK")
 
 
+def test_generation_reelle():
+    """Point d'entrée pytest. Sans pdflatex le test est sauté, sauf si
+    QCMSCAN_EXIGER_LATEX est défini (CI) : il échoue alors."""
+    import os
+    import shutil
+    import pytest
+    if not shutil.which("pdflatex"):
+        if os.environ.get("QCMSCAN_EXIGER_LATEX"):
+            pytest.fail("pdflatex introuvable alors qu'il est exigé")
+        pytest.skip("pdflatex introuvable")
+    main()
+
+
 if __name__ == "__main__":
     main()

@@ -115,8 +115,9 @@ Sauvegarder `%APPDATA%\QCMScan` et `Documents\QCMScan` conserve tout.
 - Régénérer un sujet invalide les copies déjà imprimées ; l'analyse
   **rejette** alors leurs scans (numéro de génération dans le QR) au
   lieu de corriger de travers — mais il faut réimprimer.
-- La détection exige les quatre marqueurs de coin et le QR : éviter de
-  rogner les bords au scan.
+- La détection exige le QR et au moins trois des quatre marqueurs de
+  coin (un marqueur rogné est reconstitué à partir des trois autres, et
+  signalé) : éviter de rogner les bords au scan.
 
 ## Lancer depuis les sources (développeurs)
 
@@ -127,6 +128,7 @@ python main.py          # ou double-clic sur QCMScan.pyw
 
 Prérequis : Python 3.11+ et MiKTeX (`pdflatex` dans le PATH — sinon,
 renseigner son chemin dans la clé `pdflatex` de la table `settings`).
-Tests : `python tests/test_pipeline.py` (synthétique) et
-`python tests/test_generation.py` (boucle réelle avec pdflatex).
+Tests : `pip install -r requirements-dev.txt` puis
+`python -m pytest -q` (notation, base, analyse des scans, mises à jour,
+et boucle réelle avec pdflatex si celui-ci est installé).
 
