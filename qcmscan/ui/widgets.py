@@ -11,6 +11,7 @@ from . import theme
 # Rôles de données pour les listes à deux lignes.
 ROLE_META = Qt.UserRole + 1     # ligne secondaire, grisée
 ROLE_BADGE = Qt.UserRole + 2    # marque courte alignée à droite
+ROLE_ALERTE = Qt.UserRole + 3   # badge en couleur d'alerte
 
 
 class ListeDeuxLignes(QStyledItemDelegate):
@@ -37,8 +38,8 @@ class ListeDeuxLignes(QStyledItemDelegate):
         badge = index.data(ROLE_BADGE) or ""
         largeur_badge = 0
         if badge:
-            couleur = (theme.palette["orange"] if badge.startswith("⚠")
-                       else theme.palette["texte2"])
+            alerte = index.data(ROLE_ALERTE) or badge.startswith("⚠")
+            couleur = theme.palette["orange" if alerte else "texte2"]
             painter.setPen(QColor(couleur))
             largeur_badge = painter.fontMetrics().horizontalAdvance(badge)
             painter.drawText(r, Qt.AlignRight | Qt.AlignTop, badge)

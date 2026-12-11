@@ -1,24 +1,22 @@
-"""Correction : analyse des PDF scannés, révision, résultats, exports."""
+"""Étapes Correction (scans, cases à vérifier) et Résultats (notes,
+statistiques, exports) de l'écran Évaluations."""
 
 import statistics
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QListWidget,
-                               QRadioButton, QScrollArea, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout,
+                               QLabel, QListWidget, QSplitter, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import config as C
-from .. import db, exports, grading
+from .. import exports, grading
 from ..omr import analyser_pdfs
 from ..paths import subject_dir
 from . import theme
-from .widgets import (Worker, bouton, entete, erreur, info, ligne_boutons,
-                      ouvrir_fichier)
+from .widgets import (Worker, bouton, erreur, ligne_boutons, ouvrir_fichier)
 
 
 class HistogrammeNotes(QWidget):
@@ -27,7 +25,7 @@ class HistogrammeNotes(QWidget):
     def __init__(self):
         super().__init__()
         self.notes = []
-        self.setMinimumHeight(240)
+        self.setMinimumHeight(180)
 
     def set_notes(self, notes):
         self.notes = list(notes)
@@ -45,7 +43,7 @@ class HistogrammeNotes(QWidget):
         for n in self.notes:
             bins[min(int(n // 2), 9)] += 1
         haut = max(bins)
-        m_g, m_b, m_h = 16, 26, 22
+        m_g, m_b, m_h = 22, 26, 22
         w = (self.width() - 2 * m_g) / 10
         zone_h = self.height() - m_b - m_h
         p.setPen(QColor(pal["bord"]))
@@ -62,8 +60,11 @@ class HistogrammeNotes(QWidget):
                 p.drawText(int(x), int(y - 18), int(w), 16,
                            Qt.AlignCenter, str(n))
             p.setPen(QColor(pal["texte2"]))
-            p.drawText(int(x), self.height() - m_b + 4, int(w), 18,
-                       Qt.AlignCenter, f"{2 * i}–{2 * i + 2}")
+            # borne basse de la tranche, sous le bord gauche de la barre
+            p.drawText(int(x - w / 2), self.height() - m_b + 4, int(w), 18,
+                       Qt.AlignCenter, str(2 * i))
+        p.drawText(int(m_g + 10 * w - w / 2), self.height() - m_b + 4,
+                   int(w), 18, Qt.AlignCenter, "20")
         p.end()
 
 
@@ -75,7 +76,7 @@ class DialogRevision(QDialog):
         super().__init__(parent)
         self.con = con
         self.sujet_id = sujet_id
-        self.setWindowTitle("Révision des cases signalées")
+        self.setWindowTitle("Cases à vérifier")
         self.resize(760, 520)
 
         lay = QVBoxLayout(self)
@@ -200,146 +201,53 @@ class DialogRevision(QDialog):
         self.suivante()
 
 
-class CorrectionPage(QWidget):
+def nb_cases_a_verifier(con, sujet_id):
+    return len(grading.cases_a_reviser(con, sujet_id)) if sujet_id else 0
+
+
+class EtapeCorrection(QWidget):
+    """Scans d'un sujet : ajout des PDF, analyse, cases à vérifier.
+    Émet `mesures_changees` après une analyse ou une vérification."""
+
+    mesures_changees = Signal()
+
     def __init__(self, con):
         super().__init__()
         self.con = con
-        self.resultats = None
-        self._sid_calcule = None
+        self.sujet_id = None
 
-        racine = QVBoxLayout(self)
-        racine.addWidget(entete(
-            "Correction",
-            "Scannez les copies (recto, ordre indifférent, plusieurs PDF "
-            "acceptés), puis lancez l'analyse."))
-
-        lig = QHBoxLayout()
-        lig.addWidget(QLabel("Sujet :"))
-        self.sujet = QComboBox()
-        self.sujet.setMinimumWidth(320)
-        self.sujet.currentIndexChanged.connect(self._sujet_change)
-        lig.addWidget(self.sujet)
-        lig.addStretch()
-        self.mode_auto = QRadioButton("Correction automatique")
-        self.mode_manuel = QRadioButton("Avec révision manuelle des "
-                                        "cases signalées")
-        self.mode_auto.setChecked(True)
-        lig.addWidget(self.mode_auto)
-        lig.addWidget(self.mode_manuel)
-        racine.addLayout(lig)
-
-        lig = QHBoxLayout()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 10, 0, 0)
         self.fichiers = QListWidget()
-        self.fichiers.setMaximumHeight(84)
-        lig.addWidget(self.fichiers, 1)
-        col = QVBoxLayout()
-        col.addWidget(bouton("Ajouter des PDF…", None, self.ajouter_pdf))
-        col.addWidget(bouton("Vider la liste", None, self.fichiers.clear))
-        col.addStretch()
-        lig.addLayout(col)
-        racine.addLayout(lig)
-
-        self.b_analyser = bouton("Lancer l'analyse", "primaire",
-                                 self.analyser)
-        self.b_reviser = bouton("Réviser les cases signalées", None,
-                                self.reviser)
-        self.b_calculer = bouton("Calculer les résultats", None,
-                                 self.calculer)
-        self.b_exporter = bouton("Exporter…", None, self.exporter)
-        racine.addWidget(ligne_boutons(self.b_analyser, self.b_reviser,
-                                       self.b_calculer, self.b_exporter))
+        self.fichiers.setMaximumHeight(120)
+        self.b_ajouter = bouton("Ajouter des PDF…", None, self.ajouter_pdf)
+        self.b_vider = bouton("Vider", None, self.fichiers.clear)
+        lay.addWidget(ligne_boutons(self.b_ajouter, self.b_vider))
+        lay.addWidget(self.fichiers)
+        self.b_analyser = bouton("Analyser", "primaire", self.analyser)
+        self.b_verifier = bouton("Vérifier les cases", None, self.verifier)
+        lay.addWidget(ligne_boutons(self.b_analyser, self.b_verifier))
         self.statut = QLabel("")
         self.statut.setObjectName("sousTitre")
         self.statut.setWordWrap(True)
-        racine.addWidget(self.statut)
-
-        onglets = QTabWidget()
-        self.t_notes = QTableWidget(0, 5)
-        self.t_notes.setHorizontalHeaderLabels(
-            ["Élève", "Note", "Note /20", "Anomalies", "Détail"])
-        self.t_notes.setColumnWidth(0, 200)
-        self.t_notes.setColumnWidth(3, 150)
-        self.t_notes.horizontalHeader().setStretchLastSection(True)
-        self.t_notes.setEditTriggers(QTableWidget.NoEditTriggers)
-        onglets.addTab(self.t_notes, "Notes")
-        synthese = QWidget()
-        slay = QVBoxLayout(synthese)
-        self.resume = QLabel("Calculez les résultats pour voir la synthèse.")
-        self.resume.setWordWrap(True)
-        slay.addWidget(self.resume)
-        self.histogramme = HistogrammeNotes()
-        slay.addWidget(self.histogramme, 1)
-        onglets.addTab(synthese, "Synthèse")
-        stats_tab = QWidget()
-        stlay = QVBoxLayout(stats_tab)
-        note = QLabel(
-            "Les questions sont mélangées différemment sur chaque copie : "
-            "le N° renvoie à l'ordre du sujet (onglet Sujets), pas à la "
-            "numérotation d'une copie. Fiez-vous à l'énoncé.")
-        note.setObjectName("sousTitre")
-        note.setWordWrap(True)
-        stlay.addWidget(note)
-        self.t_stats = QTableWidget(0, 6)
-        self.t_stats.setHorizontalHeaderLabels(
-            ["N° sujet", "Chapitre", "Réussite", "Faux", "Blancs",
-             "Énoncé"])
-        self.t_stats.horizontalHeader().setStretchLastSection(True)
-        self.t_stats.setEditTriggers(QTableWidget.NoEditTriggers)
-        stlay.addWidget(self.t_stats, 1)
-        onglets.addTab(stats_tab, "Statistiques par question")
-        racine.addWidget(onglets, 1)
-
-        self.refresh()
-
-    # ------------------------------------------------------------- état
-    def refresh(self):
-        sid = self.sujet.currentData()
-        self.sujet.blockSignals(True)
-        self.sujet.clear()
-        for s in self.con.execute(
-                "SELECT s.id, s.titre, c.nom FROM sujets s "
-                "JOIN classes c ON c.id=s.classe_id "
-                "WHERE s.etat='genere' ORDER BY s.id DESC"):
-            self.sujet.addItem(f"{s['titre']} — {s['nom']}", s["id"])
-        if sid is not None:
-            i = self.sujet.findData(sid)
-            if i >= 0:
-                self.sujet.setCurrentIndex(i)
-        self.sujet.blockSignals(False)
-        self._sujet_change()
-
-    def _sujet_change(self, *_):
+        lay.addWidget(self.statut)
+        lay.addStretch()
         self._maj_boutons()
-        sid = self.sujet.currentData()
-        if sid is None or sid == self._sid_calcule:
-            return
-        # ré-affiche automatiquement les derniers résultats calculés
-        s = self.con.execute(
-            "SELECT date_correction, mode_correction FROM sujets "
-            "WHERE id=?", (sid,)).fetchone()
-        if s and s["date_correction"] and self.b_calculer.isEnabled():
-            (self.mode_manuel if s["mode_correction"] == "manuel"
-             else self.mode_auto).setChecked(True)
-            self.calculer()
+
+    def set_sujet(self, sid):
+        if sid != self.sujet_id:
+            self.fichiers.clear()
+            self.statut.setText("")
+        self.sujet_id = sid
+        self._maj_boutons()
 
     def _maj_boutons(self):
-        sid = self.sujet.currentData()
-        a_mesures = douteuses = 0
-        if sid is not None:
-            a_mesures = self.con.execute(
-                "SELECT COUNT(*) n FROM mesures m JOIN cases ca ON "
-                "ca.id=m.case_id JOIN copies co ON co.id=ca.copie_id "
-                "WHERE co.sujet_id=?", (sid,)).fetchone()["n"]
-            douteuses = len(grading.cases_a_reviser(self.con, sid))
-        self.b_analyser.setEnabled(sid is not None)
-        self.b_reviser.setEnabled(douteuses > 0)
-        self.b_reviser.setText(
-            f"Réviser les cases signalées ({douteuses})" if douteuses
-            else "Réviser les cases signalées")
-        self.b_calculer.setEnabled(a_mesures > 0)
-        self.b_exporter.setEnabled(self.resultats is not None)
+        n = nb_cases_a_verifier(self.con, self.sujet_id)
+        self.b_verifier.setEnabled(n > 0)
+        self.b_verifier.setText(f"Vérifier les cases ({n})" if n
+                                else "Vérifier les cases")
+        self.b_analyser.setEnabled(self.sujet_id is not None)
 
-    # ----------------------------------------------------------- analyse
     def ajouter_pdf(self):
         chemins, _ = QFileDialog.getOpenFileNames(
             self, "PDF scannés", "", "PDF (*.pdf)")
@@ -347,15 +255,16 @@ class CorrectionPage(QWidget):
             self.fichiers.addItem(c)
 
     def analyser(self):
-        sid = self.sujet.currentData()
         pdfs = [self.fichiers.item(i).text()
                 for i in range(self.fichiers.count())]
         if not pdfs:
-            erreur(self, "Analyse", "Ajoutez au moins un PDF scanné.")
-            return
+            self.ajouter_pdf()
+            pdfs = [self.fichiers.item(i).text()
+                    for i in range(self.fichiers.count())]
+            if not pdfs:
+                return
         self.b_analyser.setEnabled(False)
-        self.resultats = None
-        self._worker = Worker(self._analyser_fn, sid, pdfs)
+        self._worker = Worker(self._analyser_fn, self.sujet_id, pdfs)
         self._worker.progress.connect(self.statut.setText)
         self._worker.done.connect(self._analyse_ok)
         self._worker.error.connect(self._analyse_err)
@@ -365,7 +274,6 @@ class CorrectionPage(QWidget):
         return analyser_pdfs(self.con, sid, pdfs, progress=progress)
 
     def _analyse_ok(self, rapport):
-        self.b_analyser.setEnabled(True)
         msg = [f"{rapport['pages_ok']} page(s) analysée(s)."]
         if rapport["autre_sujet"]:
             msg.append(f"{rapport['autre_sujet']} page(s) d'un autre sujet "
@@ -388,41 +296,122 @@ class CorrectionPage(QWidget):
                        f"exploitables : {details}")
         self.statut.setText(" ".join(msg))
         self._maj_boutons()
-        if self.mode_manuel.isChecked() and self.b_reviser.isEnabled():
-            self.reviser()
+        self.mesures_changees.emit()
 
     def _analyse_err(self, msg):
-        self.b_analyser.setEnabled(True)
+        self._maj_boutons()
         erreur(self, "Analyse", msg)
 
-    def reviser(self):
-        sid = self.sujet.currentData()
-        DialogRevision(self.con, sid, self).exec()
+    def verifier(self):
+        DialogRevision(self.con, self.sujet_id, self).exec()
         self._maj_boutons()
+        self.mesures_changees.emit()
 
-    # --------------------------------------------------------- résultats
-    def calculer(self):
-        sid = self.sujet.currentData()
-        mode = "auto" if self.mode_auto.isChecked() else "manuel"
-        self.resultats = grading.corriger_sujet(self.con, sid, mode)
+
+class EtapeResultats(QWidget):
+    """Notes, répartition, réussite par question et exports d'un sujet."""
+
+    def __init__(self, con):
+        super().__init__()
+        self.con = con
+        self.sujet_id = None
+        self.resultats = None
+        self.stats = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 10, 0, 0)
+        tete = QHBoxLayout()
+        self.resume = QLabel("")
+        tete.addWidget(self.resume, 1)
+        self.b_exporter = bouton("Exporter…", "primaire", self.exporter)
+        tete.addWidget(self.b_exporter)
+        lay.addLayout(tete)
+
+        split = QSplitter(Qt.Vertical)
+        haut = QSplitter()
+        self.t_notes = QTableWidget(0, 5)
+        self.t_notes.setHorizontalHeaderLabels(
+            ["Élève", "Note", "/20", "Anomalies", "Détail"])
+        self.t_notes.setColumnWidth(0, 190)
+        self.t_notes.setColumnWidth(1, 70)
+        self.t_notes.setColumnWidth(2, 50)
+        self.t_notes.setColumnWidth(3, 140)
+        self.t_notes.horizontalHeader().setStretchLastSection(True)
+        self.t_notes.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.t_notes.verticalHeader().setVisible(False)
+        haut.addWidget(self.t_notes)
+        self.histogramme = HistogrammeNotes()
+        haut.addWidget(self.histogramme)
+        haut.setSizes([640, 300])
+        split.addWidget(haut)
+
+        self.t_stats = QTableWidget(0, 6)
+        self.t_stats.setHorizontalHeaderLabels(
+            ["N°", "Chapitre", "Réussite", "Faux", "Blancs", "Énoncé"])
+        self.t_stats.horizontalHeaderItem(0).setToolTip(
+            "Ordre des questions dans le sujet (les copies les mélangent)")
+        self.t_stats.setColumnWidth(0, 40)
+        self.t_stats.horizontalHeader().setStretchLastSection(True)
+        self.t_stats.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.t_stats.verticalHeader().setVisible(False)
+        split.addWidget(self.t_stats)
+        split.setSizes([360, 240])
+        lay.addWidget(split, 1)
+
+        self.statut = QLabel("")
+        self.statut.setObjectName("sousTitre")
+        lay.addWidget(self.statut)
+
+    def set_sujet(self, sid):
+        """Affiche les dernières notes calculées du sujet, s'il y en a."""
+        self.sujet_id = sid
+        self.resultats = self.stats = None
+        self.t_notes.setRowCount(0)
+        self.t_stats.setRowCount(0)
+        self.histogramme.set_notes([])
+        self.resume.setText("")
+        self.statut.setText("")
+        if sid is None:
+            return
+        a_mesures = self.con.execute(
+            "SELECT 1 FROM mesures m JOIN cases ca ON ca.id=m.case_id "
+            "JOIN copies co ON co.id=ca.copie_id WHERE co.sujet_id=? "
+            "LIMIT 1", (sid,)).fetchone()
+        if a_mesures:
+            s = self.con.execute(
+                "SELECT date_correction FROM sujets WHERE id=?",
+                (sid,)).fetchone()
+            # scanné mais jamais calculé : premier calcul, archivé
+            self.calculer(archiver=not s["date_correction"])
+
+    def calculer(self, archiver=True):
+        """Calcule les notes (les décisions de la vérification priment,
+        les autres cases suivent la coupure automatique). archiver :
+        enregistre les notes et la date de correction."""
+        sid = self.sujet_id
+        self.resultats = grading.corriger_sujet(self.con, sid, "auto")
         self.stats = grading.stats_questions(self.con, sid, self.resultats)
-        self._sid_calcule = sid
-
-        # archive les notes : ré-affichées à la prochaine ouverture,
-        # et moyenne visible dans la liste des sujets
-        self.con.execute(
-            "DELETE FROM resultats WHERE copie_id IN "
-            "(SELECT id FROM copies WHERE sujet_id=?)", (sid,))
-        for r in self.resultats:
+        if archiver:
             self.con.execute(
-                "INSERT INTO resultats(copie_id, note, total, note20) "
-                "VALUES(?,?,?,?)",
-                (r["copie_id"], r["note"], r["total"], r["note20"]))
-        self.con.execute(
-            "UPDATE sujets SET date_correction=date('now','localtime'),"
-            " mode_correction=? WHERE id=?", (mode, sid))
-        self.con.commit()
+                "DELETE FROM resultats WHERE copie_id IN "
+                "(SELECT id FROM copies WHERE sujet_id=?)", (sid,))
+            for r in self.resultats:
+                self.con.execute(
+                    "INSERT INTO resultats(copie_id, note, total, note20) "
+                    "VALUES(?,?,?,?)",
+                    (r["copie_id"], r["note"], r["total"], r["note20"]))
+            self.con.execute(
+                "UPDATE sujets SET date_correction=date('now','localtime'),"
+                " mode_correction='auto' WHERE id=?", (sid,))
+            self.con.commit()
+        self._afficher()
 
+    def _afficher(self):
+        # copies dont au moins une page a été scannée (un absent ne
+        # compte pas comme un zéro dans la moyenne)
+        corriges = [r for r in self.resultats
+                    if any(q["statut"] != "incomplet"
+                           for q in r["questions"])]
         self.t_notes.setRowCount(0)
         for res in sorted(self.resultats,
                           key=lambda r: (r["nom"], r["prenom"])):
@@ -432,10 +421,6 @@ class CorrectionPage(QWidget):
             if res["pages_manquantes"]:
                 anomalies.append("pages manquantes : " + ",".join(
                     map(str, res["pages_manquantes"])))
-            nb_rev = sum(1 for q in res["questions"]
-                         if q["statut"] == "a_reviser")
-            if nb_rev:
-                anomalies.append(f"{nb_rev} à réviser")
             nb_mult = sum(1 for q in res["questions"]
                           if q["statut"] == "multiple")
             if nb_mult:
@@ -468,7 +453,7 @@ class CorrectionPage(QWidget):
                     it.setToolTip(s["enonce"])
                 self.t_stats.setItem(r, c, it)
 
-        notes20 = [res["note20"] for res in self.resultats]
+        notes20 = [res["note20"] for res in corriges]
         self.histogramme.set_notes(notes20)
         if notes20:
             def fr(x):
@@ -477,9 +462,9 @@ class CorrectionPage(QWidget):
                 f"<b>{len(notes20)} copie(s)</b> — "
                 f"moyenne <b>{fr(statistics.mean(notes20))}/20</b>, "
                 f"médiane {fr(statistics.median(notes20))}, "
-                f"min {fr(min(notes20))}, max {fr(max(notes20))}.")
-        self.statut.setText("Résultats calculés.")
-        self._maj_boutons()
+                f"min {fr(min(notes20))}, max {fr(max(notes20))}")
+        else:
+            self.resume.setText("")
 
     @staticmethod
     def _sym(q):
@@ -507,18 +492,17 @@ class CorrectionPage(QWidget):
             bouton("Annuler", None, dlg.reject)))
         if dlg.exec() != QDialog.Accepted:
             return
-        sid = self.sujet.currentData()
-        base = subject_dir(self.con, sid) / "exports"
+        base = subject_dir(self.con, self.sujet_id) / "exports"
         base.mkdir(exist_ok=True)
         self.b_exporter.setEnabled(False)
-        self._worker = Worker(self._exporter_fn, sid, base,
+        self._worker = Worker(self._exporter_fn, base,
                               {k: c.isChecked() for k, c in cases.items()})
         self._worker.progress.connect(self.statut.setText)
         self._worker.done.connect(self._export_ok)
         self._worker.error.connect(self._export_err)
         self._worker.start()
 
-    def _exporter_fn(self, sid, base, choix, progress=None):
+    def _exporter_fn(self, base, choix, progress=None):
         jour = date.today().isoformat()
         faits = []
         if choix["csv"]:

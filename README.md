@@ -101,7 +101,7 @@ question.
   sont à côté).
 - **Copies générées et exports** : `Documents\QCMScan\sujets\`, un
   dossier parlant par sujet (`0003 - Suites - 1G3\`), stable à travers
-  les mises à jour. Bouton « Ouvrir le dossier » dans l'onglet Sujets.
+  les mises à jour. Menu « Ouvrir » de l'étape Copies d'une évaluation.
 - **Réseau** : l'application ne fait qu'une seule requête, la lecture
   publique de la dernière version disponible. Rien n'est envoyé — ni
   noms, ni notes, ni questions. Ce dépôt ne contient que le code du

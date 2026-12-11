@@ -14,9 +14,8 @@ from .. import db, maj
 from ..version import __version__
 from . import theme
 from .classes_page import ClassesPage
-from .correction_page import CorrectionPage
+from .evaluations_page import EvaluationsPage
 from .questions_page import QuestionsPage
-from .subjects_page import SubjectsPage
 from .widgets import Worker, confirmer, erreur
 
 
@@ -41,8 +40,8 @@ class MainWindow(QMainWindow):
         logo.setObjectName("logo")
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
-        self.nav.addItems(["Banque de questions", "Classes", "Sujets",
-                           "Correction"])
+        self.nav.addItems(["Évaluations", "Banque de questions",
+                           "Classes"])
         self.nav.setFixedWidth(210)
         logo.setFixedWidth(210)
         clay.addWidget(logo)
@@ -67,12 +66,10 @@ class MainWindow(QMainWindow):
         plage.addWidget(self.pages)
         lay.addWidget(conteneur, 1)
 
+        self.p_evaluations = EvaluationsPage(con)
         self.p_questions = QuestionsPage(con)
         self.p_classes = ClassesPage(con)
-        self.p_sujets = SubjectsPage(con)
-        self.p_correction = CorrectionPage(con)
-        for p in (self.p_questions, self.p_classes, self.p_sujets,
-                  self.p_correction):
+        for p in (self.p_evaluations, self.p_questions, self.p_classes):
             self.pages.addWidget(p)
 
         self.nav.currentRowChanged.connect(self._changer_page)
@@ -157,7 +154,8 @@ class MainWindow(QMainWindow):
         QApplication.instance().setStyleSheet(theme.qss(self.sombre))
         self._maj_bouton_theme()
         # les couleurs posées hors feuille de style (colonne Points)
-        self.p_sujets._toggle_coefs(self.p_sujets.coefs.isChecked())
+        self.p_evaluations._toggle_coefs(
+            self.p_evaluations.coefs.isChecked())
 
     def _maj_bouton_theme(self):
         self.b_theme.setText("☀   Mode clair" if self.sombre

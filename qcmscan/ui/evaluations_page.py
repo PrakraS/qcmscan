@@ -1,4 +1,10 @@
-"""Sujets : composition des questions, barème, génération des copies."""
+"""Évaluations : un sujet de bout en bout, en quatre étapes.
+
+Composer (questions, barème) → Copies (aperçu, génération) → Correction
+(scans, cases à vérifier) → Résultats (notes, statistiques, exports).
+Les étapes pas encore possibles sont grisées ; un sujet s'ouvre sur
+l'étape où il en est.
+"""
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor
@@ -6,16 +12,21 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QSplitter,
                                QTableWidget, QTableWidgetItem,
-                               QTableWidgetSelectionRange, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QTableWidgetSelectionRange, QTabWidget,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import db
 from ..latexgen import apercu_temoin, generer_sujet
 from ..paths import subject_dir
 from . import theme
-from .widgets import (ROLE_BADGE, ROLE_META, ListeDeuxLignes, Worker,
-                      bouton, confirmer, entete, erreur, info,
-                      ligne_boutons, ouvrir_fichier)
+from .correction_page import (EtapeCorrection, EtapeResultats,
+                              nb_cases_a_verifier)
+from .widgets import (ROLE_ALERTE, ROLE_BADGE, ROLE_META, ListeDeuxLignes,
+                      Worker,
+                      bouton, confirmer, entete, erreur, ligne_boutons,
+                      ouvrir_fichier)
+
+COMPOSER, COPIES, CORRECTION, RESULTATS = range(4)
 
 
 class TableQuestions(QTableWidget):
@@ -63,7 +74,7 @@ class TableQuestions(QTableWidget):
         event.accept()
 
 
-class SubjectsPage(QWidget):
+class EvaluationsPage(QWidget):
     def __init__(self, con):
         super().__init__()
         self.con = con
@@ -71,10 +82,7 @@ class SubjectsPage(QWidget):
         self._chargement = False
 
         racine = QVBoxLayout(self)
-        racine.addWidget(entete(
-            "Sujets",
-            "Composer un sujet, fixer le barème, générer une copie "
-            "nominative par élève."))
+        racine.addWidget(entete("Évaluations"))
 
         split = QSplitter()
         racine.addWidget(split, 1)
@@ -87,7 +95,7 @@ class SubjectsPage(QWidget):
         self.liste.currentItemChanged.connect(self.charger_selection)
         glay.addWidget(self.liste, 1)
         glay.addWidget(ligne_boutons(
-            bouton("Nouveau sujet", "primaire", self.nouveau),
+            bouton("Nouvelle", "primaire", self.nouveau),
             bouton("Dupliquer", on_click=self.dupliquer),
             bouton("Supprimer", "danger", self.supprimer)))
         split.addWidget(gauche)
@@ -104,100 +112,31 @@ class SubjectsPage(QWidget):
         self.classe = QComboBox()
         self.classe.currentIndexChanged.connect(self._recharger_banque)
         lig.addWidget(self.classe, 1)
+        # geste explicite, visible seulement quand l'enregistrement
+        # automatique refuse (composition d'un sujet déjà généré)
+        self.b_confirmer = bouton("Enregistrer", "primaire",
+                                  self.confirmer_composition)
+        self.b_confirmer.hide()
+        lig.addWidget(self.b_confirmer)
         dlay.addLayout(lig)
 
-        lig = QHBoxLayout()
-        lig.addWidget(QLabel("Points par question :"))
-        self.points = QDoubleSpinBox()
-        self.points.setRange(0.25, 20)
-        self.points.setSingleStep(0.25)
-        self.points.setValue(1.0)
-        lig.addWidget(self.points)
-        self.coefs = QCheckBox("Coefficients par question")
-        self.coefs.toggled.connect(self._toggle_coefs)
-        lig.addWidget(self.coefs)
-        self.malus_actif = QCheckBox("Points négatifs :")
-        self.malus_actif.setToolTip(
-            "Une mauvaise réponse ou plusieurs cases cochées retirent le "
-            "malus. Blanc : zéro. La note d'une copie ne descend pas "
-            "sous 0.")
-        lig.addWidget(self.malus_actif)
-        self.malus = QDoubleSpinBox()
-        self.malus.setRange(0.25, 10)
-        self.malus.setSingleStep(0.25)
-        self.malus.setValue(0.5)
-        self.malus.setPrefix("− ")
-        self.malus.setEnabled(False)
-        self.malus_actif.toggled.connect(self.malus.setEnabled)
-        lig.addWidget(self.malus)
-        lig.addStretch()
-        dlay.addLayout(lig)
-
-        picker = QHBoxLayout()
-        colg = QVBoxLayout()
-        lbl = QLabel("BANQUE")
-        lbl.setProperty("role", "section")
-        colg.addWidget(lbl)
-        self.filtre_niveau = QComboBox()
-        self.filtre_niveau.currentIndexChanged.connect(self._niveau_change)
-        colg.addWidget(self.filtre_niveau)
-        self.filtre_chap = QComboBox()
-        self.filtre_chap.currentIndexChanged.connect(self._recharger_banque)
-        colg.addWidget(self.filtre_chap)
-        self.banque = QListWidget()
-        self.banque.setItemDelegate(ListeDeuxLignes(self.banque))
-        self.banque.setSelectionMode(QListWidget.ExtendedSelection)
-        self.banque.setDragEnabled(True)
-        colg.addWidget(self.banque, 1)
-        colg.addWidget(bouton("Ajouter au sujet →",
-                              on_click=self.ajouter_questions))
-        picker.addLayout(colg, 1)
-
-        cold = QVBoxLayout()
-        lbl = QLabel("QUESTIONS DU SUJET")
-        lbl.setProperty("role", "section")
-        cold.addWidget(lbl)
-        self.table = TableQuestions(self)
-        self.table.setHorizontalHeaderLabels(["Chapitre", "Énoncé", "Points"])
-        self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.setColumnWidth(0, 130)
-        self.table.setColumnWidth(1, 320)
-        self.table.setColumnWidth(2, 60)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        cold.addWidget(self.table, 1)
-        cold.addWidget(ligne_boutons(
-            bouton("Retirer", on_click=self.retirer_questions),
-            bouton("Monter", on_click=lambda: self.deplacer(-1)),
-            bouton("Descendre", on_click=lambda: self.deplacer(1))))
-        picker.addLayout(cold, 2)
-        dlay.addLayout(picker, 1)
+        self.etapes = QTabWidget()
+        self.etapes.setObjectName("etapes")
+        self.etapes.addTab(self._page_composer(), "1   Composer")
+        self.etapes.addTab(self._page_copies(), "2   Copies")
+        self.correction = EtapeCorrection(con)
+        self.correction.mesures_changees.connect(self._apres_correction)
+        self.etapes.addTab(self.correction, "3   Correction")
+        self.resultats = EtapeResultats(con)
+        self.etapes.addTab(self.resultats, "4   Résultats")
+        dlay.addWidget(self.etapes, 1)
 
         self.etat = QLabel("")
         self.etat.setObjectName("sousTitre")
+        self.etat.setWordWrap(True)
         dlay.addWidget(self.etat)
-        self.b_generer = bouton("Générer les copies", "primaire",
-                                self.generer)
-        self.b_ouvrir = QToolButton()
-        self.b_ouvrir.setText("Ouvrir…")
-        self.b_ouvrir.setPopupMode(QToolButton.InstantPopup)
-        menu = QMenu(self.b_ouvrir)
-        self.a_copies = menu.addAction(
-            "Les copies (main.pdf)", lambda: self._ouvrir("main.pdf"))
-        self.a_corrige = menu.addAction(
-            "Le corrigé", lambda: self._ouvrir("corrige.pdf"))
-        menu.addSeparator()
-        self.a_dossier = menu.addAction(
-            "Le dossier du sujet", lambda: self._ouvrir(""))
-        self.b_ouvrir.setMenu(menu)
-        self.b_temoin = bouton("Copie témoin", on_click=self.copie_temoin)
-        self.b_temoin.setToolTip(
-            "Compile une copie d'exemple non nominative pour vérifier "
-            "la mise en page avant de générer toutes les copies.")
-        dlay.addWidget(ligne_boutons(
-            bouton("Enregistrer le sujet", on_click=self.enregistrer),
-            self.b_temoin, self.b_generer, self.b_ouvrir))
         split.addWidget(droite)
-        split.setSizes([260, 720])
+        split.setSizes([250, 900])
 
         # enregistrement automatique, différé après la dernière modification
         self._autosave = QTimer(self)
@@ -213,6 +152,182 @@ class SubjectsPage(QWidget):
         self.table.itemChanged.connect(self._modifie)
 
         self.refresh()
+        self._maj_total()
+        self._maj_etapes()
+        if self.liste.count():
+            self.liste.setCurrentRow(0)        # ouvre la plus récente
+
+    # ------------------------------------------------------- étape 1
+    def _page_composer(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 10, 0, 0)
+
+        colg = QVBoxLayout()
+        filtres = QHBoxLayout()
+        self.filtre_niveau = QComboBox()
+        self.filtre_niveau.currentIndexChanged.connect(self._niveau_change)
+        filtres.addWidget(self.filtre_niveau, 1)
+        self.filtre_chap = QComboBox()
+        self.filtre_chap.currentIndexChanged.connect(self._recharger_banque)
+        filtres.addWidget(self.filtre_chap, 1)
+        colg.addLayout(filtres)
+        self.banque = QListWidget()
+        self.banque.setItemDelegate(ListeDeuxLignes(self.banque))
+        self.banque.setSelectionMode(QListWidget.ExtendedSelection)
+        self.banque.setDragEnabled(True)
+        self.banque.itemDoubleClicked.connect(
+            lambda _it: self.ajouter_questions())
+        colg.addWidget(self.banque, 1)
+        colg.addWidget(ligne_boutons(
+            bouton("Ajouter →", on_click=self.ajouter_questions)))
+        lay.addLayout(colg, 2)
+
+        cold = QVBoxLayout()
+        self.table = TableQuestions(self)
+        self.table.setHorizontalHeaderLabels(["Chapitre", "Énoncé", "Points"])
+        self.table.horizontalHeader().setStretchLastSection(False)
+        self.table.setColumnWidth(0, 120)
+        self.table.setColumnWidth(1, 330)
+        self.table.setColumnWidth(2, 60)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        cold.addWidget(self.table, 1)
+        cold.addWidget(ligne_boutons(
+            bouton("Retirer", on_click=self.retirer_questions),
+            bouton("Monter", on_click=lambda: self.deplacer(-1)),
+            bouton("Descendre", on_click=lambda: self.deplacer(1))))
+
+        bareme = QHBoxLayout()
+        bareme.addWidget(QLabel("Points par question"))
+        self.points = QDoubleSpinBox()
+        self.points.setRange(0.25, 20)
+        self.points.setSingleStep(0.25)
+        self.points.setValue(1.0)
+        bareme.addWidget(self.points)
+        self.coefs = QCheckBox("Coefficients")
+        self.coefs.setToolTip("Points saisis question par question, "
+                              "dans la colonne Points.")
+        self.coefs.toggled.connect(self._toggle_coefs)
+        bareme.addWidget(self.coefs)
+        self.malus_actif = QCheckBox("Points négatifs")
+        self.malus_actif.setToolTip(
+            "Une mauvaise réponse ou plusieurs cases cochées retirent le "
+            "malus. Blanc : zéro. La note d'une copie ne descend pas "
+            "sous 0.")
+        bareme.addWidget(self.malus_actif)
+        self.malus = QDoubleSpinBox()
+        self.malus.setRange(0.25, 10)
+        self.malus.setSingleStep(0.25)
+        self.malus.setValue(0.5)
+        self.malus.setPrefix("− ")
+        self.malus.setEnabled(False)
+        self.malus_actif.toggled.connect(self.malus.setEnabled)
+        bareme.addWidget(self.malus)
+        bareme.addStretch()
+        self.total = QLabel("")
+        bareme.addWidget(self.total)
+        cold.addLayout(bareme)
+        lay.addLayout(cold, 3)
+
+        for signal in (self.points.valueChanged, self.coefs.toggled,
+                       self.table.itemChanged):
+            signal.connect(self._maj_total)
+        return w
+
+    def _maj_total(self, *_):
+        n = self.table.rowCount()
+        if self.coefs.isChecked():
+            total = sum(d[3] for d in self._donnees_table())
+        else:
+            total = n * self.points.value()
+        self.total.setText(
+            f"{n} question{'s' if n > 1 else ''} · "
+            f"total {total:g} pt{'s' if total > 1 else ''}".replace(".", ","))
+
+    # ------------------------------------------------------- étape 2
+    def _page_copies(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 10, 0, 0)
+        self.b_generer = bouton("Générer les copies", "primaire",
+                                self.generer)
+        self.b_temoin = bouton("Aperçu d'une copie", on_click=self.copie_temoin)
+        self.b_ouvrir = QToolButton()
+        self.b_ouvrir.setText("Ouvrir")
+        self.b_ouvrir.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self.b_ouvrir)
+        self.a_copies = menu.addAction(
+            "Les copies", lambda: self._ouvrir("main.pdf"))
+        self.a_corrige = menu.addAction(
+            "Le corrigé", lambda: self._ouvrir("corrige.pdf"))
+        menu.addSeparator()
+        self.a_dossier = menu.addAction(
+            "Le dossier", lambda: self._ouvrir(""))
+        self.b_ouvrir.setMenu(menu)
+        lay.addWidget(ligne_boutons(self.b_temoin, self.b_generer,
+                                    self.b_ouvrir))
+        self.info_copies = QLabel("")
+        self.info_copies.setObjectName("sousTitre")
+        lay.addWidget(self.info_copies)
+        lay.addStretch()
+        return w
+
+    # ------------------------------------------------- étapes, état
+    def _sujet(self):
+        if self.sujet_id is None:
+            return None
+        return self.con.execute("SELECT * FROM sujets WHERE id=?",
+                                (self.sujet_id,)).fetchone()
+
+    def _a_mesures(self):
+        if self.sujet_id is None:
+            return False
+        return self.con.execute(
+            "SELECT 1 FROM mesures m JOIN cases ca ON ca.id=m.case_id "
+            "JOIN copies co ON co.id=ca.copie_id WHERE co.sujet_id=? "
+            "LIMIT 1", (self.sujet_id,)).fetchone() is not None
+
+    def _maj_etapes(self):
+        s = self._sujet()
+        genere = bool(s and s["etat"] == "genere")
+        self.etapes.setTabEnabled(CORRECTION, genere)
+        self.etapes.setTabEnabled(RESULTATS, self._a_mesures())
+        self.a_copies.setEnabled(genere)
+        self.a_corrige.setEnabled(genere)
+        self.b_ouvrir.setEnabled(s is not None)
+        self.b_temoin.setEnabled(True)
+        if genere:
+            nb = self.con.execute(
+                "SELECT COUNT(*) n, COALESCE(SUM(nb_pages),0) p FROM copies "
+                "WHERE sujet_id=?", (self.sujet_id,)).fetchone()
+            self.info_copies.setText(
+                f"{nb['n']} copies, {nb['p']} pages, générées le"
+                f"{self._fmt_date(s['date_generation'])}")
+        else:
+            self.info_copies.setText("")
+
+    def _etape_naturelle(self):
+        """Étape à afficher à l'ouverture d'un sujet."""
+        s = self._sujet()
+        if s is None or s["etat"] != "genere":
+            return COMPOSER
+        if self._a_mesures():
+            if nb_cases_a_verifier(self.con, self.sujet_id):
+                return CORRECTION
+            return RESULTATS
+        return COPIES
+
+    def _apres_correction(self):
+        """Après une analyse ou une vérification : notes recalculées,
+        puis les résultats s'il ne reste rien à vérifier."""
+        if self._a_mesures():
+            self.resultats.set_sujet(self.sujet_id)
+            self.resultats.calculer(archiver=True)
+        self._maj_etapes()
+        self.refresh()
+        if self._a_mesures() and not nb_cases_a_verifier(self.con,
+                                                         self.sujet_id):
+            self.etapes.setCurrentIndex(RESULTATS)
 
     # ------------------------------------------------ enregistrement auto
     def _modifie(self, *_):
@@ -222,7 +337,7 @@ class SubjectsPage(QWidget):
     def auto_enregistrer(self):
         """Enregistre sans rien demander ; s'abstient si le sujet est
         incomplet, ou si un sujet déjà généré change de composition
-        (là, le bouton « Enregistrer le sujet » reste le geste explicite)."""
+        (le bouton « Enregistrer » apparaît alors pour confirmer)."""
         if self._chargement:
             return
         if not self.titre.text().strip() or self.classe.currentData() is None:
@@ -239,21 +354,27 @@ class SubjectsPage(QWidget):
                     "WHERE sujet_id=?", (self.sujet_id,))}
                 if (set(self._question_ids()) != en_base
                         or self.classe.currentData() != s["classe_id"]):
+                    self.b_confirmer.show()
                     self.etat.setText(
-                        "Sujet déjà généré : cliquez « Enregistrer le "
-                        "sujet » pour confirmer le changement de "
-                        "composition (les copies imprimées ne suivront "
-                        "pas).")
+                        "Sujet déjà généré : les copies imprimées ne "
+                        "suivront pas ce changement.")
                     return
+        self.b_confirmer.hide()
+        self.etat.setText("")
         nouveau = self.sujet_id is None
         if self.enregistrer(silencieux=True) is None:
             return
         if nouveau:
             self.refresh()
-        self.etat.setText("Modifications enregistrées.")
+            self._maj_etapes()
+
+    def confirmer_composition(self):
+        if self.enregistrer() is not None:
+            self.b_confirmer.hide()
+            self.etat.setText("")
 
     def quitter(self):
-        """Appelé au changement d'onglet et à la fermeture."""
+        """Appelé au changement d'écran et à la fermeture."""
         self._autosave.stop()
         self.auto_enregistrer()
 
@@ -294,29 +415,27 @@ class SubjectsPage(QWidget):
         self.filtre_niveau.setCurrentIndex(max(i, 0))
         self.filtre_niveau.blockSignals(False)
         self._niveau_change()
-        self._maj_boutons()
 
     @staticmethod
     def _fmt_date(d):
         return f" {d[8:10]}/{d[5:7]}" if d and len(d) >= 10 else ""
 
     def _cycle(self, s):
-        """Étapes du cycle de vie pour la liste des sujets."""
+        """Étapes du cycle de vie pour la liste des évaluations."""
         if s["etat"] != "genere":
             return "brouillon"
-        etapes = ["généré" + self._fmt_date(s["date_generation"])]
-        if s["date_scan"]:
-            etapes.append("scanné" + self._fmt_date(s["date_scan"]))
         if s["date_correction"]:
-            txt = "corrigé" + self._fmt_date(s["date_correction"])
             moy = self.con.execute(
                 "SELECT AVG(r.note20) m FROM resultats r "
                 "JOIN copies c ON c.id = r.copie_id "
                 "WHERE c.sujet_id=?", (s["id"],)).fetchone()["m"]
+            txt = "corrigée" + self._fmt_date(s["date_correction"])
             if moy is not None:
-                txt += " · moy. " + f"{moy:.1f}".replace(".", ",") + "/20"
-            etapes.append(txt)
-        return " · ".join(etapes)
+                txt += " · " + f"{moy:.1f}".replace(".", ",") + "/20"
+            return txt
+        if s["date_scan"]:
+            return "scannée" + self._fmt_date(s["date_scan"])
+        return "générée" + self._fmt_date(s["date_generation"])
 
     def _niveau_valeur(self):
         n = self.filtre_niveau.currentText()
@@ -326,7 +445,7 @@ class SubjectsPage(QWidget):
         courant = self.filtre_chap.currentText()
         self.filtre_chap.blockSignals(True)
         self.filtre_chap.clear()
-        self.filtre_chap.addItem("Tous")
+        self.filtre_chap.addItem("Tous chapitres")
         self.filtre_chap.addItems(
             db.liste_chapitres(self.con, self._niveau_valeur()))
         i = self.filtre_chap.findText(courant)
@@ -344,7 +463,7 @@ class SubjectsPage(QWidget):
     def _recharger_banque(self):
         self.banque.clear()
         chap = self.filtre_chap.currentText()
-        chap = None if chap in ("", "Tous") else chap
+        chap = None if chap in ("", "Tous chapitres") else chap
         deja = set(self._question_ids())
         usages = db.usages_questions(self.con)
         classe_id = self.classe.currentData()
@@ -363,22 +482,22 @@ class SubjectsPage(QWidget):
                         if niveau_classe and x["niveau"] == niveau_classe]
             badge, tip = "", ""
             if u_classe:
-                badge = "⚠ classe"
+                badge = "déjà donnée"
                 tip = "Déjà donnée à cette classe :\n" \
                     + self._detail_usages(u_classe)
             elif u_niveau:
-                badge = "• niveau"
+                badge = f"vue en {niveau_classe}"
                 tip = f"Déjà donnée en {niveau_classe} :\n" \
                     + self._detail_usages(u_niveau)
-            elif u:
-                badge = f"⬩{len(u)}"
-                tip = "Utilisée dans :\n" + self._detail_usages(u)
             it = QListWidgetItem(" ".join(q["enonce"].split())[:120])
             it.setData(Qt.UserRole, q["id"])
             meta = " · ".join(x for x in (q["niveau"], q["chapitre"]) if x)
             it.setData(ROLE_META, meta or "non classée")
             if badge:
                 it.setData(ROLE_BADGE, badge)
+                it.setData(ROLE_ALERTE, bool(u_classe))
+            if u and not tip:
+                tip = "Utilisée dans :\n" + self._detail_usages(u)
             it.setToolTip(q["enonce"] + (f"\n\n{tip}" if tip else ""))
             self.banque.addItem(it)
 
@@ -411,6 +530,7 @@ class SubjectsPage(QWidget):
         self.sujet_id = None
         self._chargement = True
         self.liste.clearSelection()
+        self.liste.setCurrentRow(-1)
         self.titre.setText("")
         self.points.setValue(1.0)
         self.coefs.setChecked(False)
@@ -418,8 +538,14 @@ class SubjectsPage(QWidget):
         self.malus.setValue(0.5)
         self.table.setRowCount(0)
         self._chargement = False
+        self.b_confirmer.hide()
+        self.etat.setText("")
+        self.correction.set_sujet(None)
+        self.resultats.set_sujet(None)
         self._recharger_banque()
-        self._maj_boutons()
+        self._maj_total()
+        self._maj_etapes()
+        self.etapes.setCurrentIndex(COMPOSER)
         self.titre.setFocus()
 
     def charger_selection(self, item, _=None):
@@ -444,8 +570,21 @@ class SubjectsPage(QWidget):
             self._ligne_question(q["id"], q["chapitre"], q["enonce"],
                                  q["points"])
         self._chargement = False
+        self.b_confirmer.hide()
+        self.etat.setText("")
         self._recharger_banque()
-        self._maj_boutons()
+        self._maj_total()
+        self.correction.set_sujet(sid)
+        self.resultats.set_sujet(sid)     # peut archiver un 1er calcul
+        self._maj_meta(item)
+        self._maj_etapes()
+        self.etapes.setCurrentIndex(self._etape_naturelle())
+
+    def _maj_meta(self, item):
+        s = self._sujet()
+        if s is not None:
+            classe = self.classe.currentText()
+            item.setData(ROLE_META, f"{classe} · {self._cycle(s)}")
 
     def _ligne_question(self, qid, chapitre, enonce, points):
         r = self.table.rowCount()
@@ -468,6 +607,8 @@ class SubjectsPage(QWidget):
         out = []
         for r in range(self.table.rowCount()):
             it = self.table.item(r, 0)
+            if it is None or self.table.item(r, 2) is None:
+                continue                 # ligne en cours de construction
             try:
                 pts = float(self.table.item(r, 2).text().replace(",", "."))
             except (ValueError, AttributeError):
@@ -482,6 +623,7 @@ class SubjectsPage(QWidget):
         for qid, chap, enonce, pts in donnees:
             self._ligne_question(qid, chap, enonce, pts)
         self._chargement = False
+        self._maj_total()
         self._modifie()
 
     def deplacer_vers(self, lignes, cible):
@@ -500,7 +642,7 @@ class SubjectsPage(QWidget):
 
     def deposer_banque(self, cible):
         """Insère les questions sélectionnées de la banque à la position
-        `cible` (fin de table pour le bouton « Ajouter au sujet »)."""
+        `cible` (fin de table pour le bouton « Ajouter »)."""
         donnees = self._donnees_table()
         deja = {d[0] for d in donnees}
         for i, it in enumerate(s for s in self.banque.selectedItems()
@@ -521,6 +663,7 @@ class SubjectsPage(QWidget):
         for r in lignes:
             self.table.removeRow(r)
         self._recharger_banque()
+        self._maj_total()
         self._modifie()
 
     def deplacer(self, delta):
@@ -537,11 +680,11 @@ class SubjectsPage(QWidget):
     def enregistrer(self, silencieux=False):
         titre = self.titre.text().strip()
         if not titre:
-            erreur(self, "Sujet", "Le titre est vide.")
+            erreur(self, "Évaluation", "Le titre est vide.")
             return None
         classe_id = self.classe.currentData()
         if classe_id is None:
-            erreur(self, "Sujet", "Créez d'abord une classe.")
+            erreur(self, "Évaluation", "Créez d'abord une classe.")
             return None
         if self.sujet_id is None:
             cur = self.con.execute(
@@ -561,12 +704,7 @@ class SubjectsPage(QWidget):
                  self.sujet_id))
         self.con.execute("DELETE FROM sujet_questions WHERE sujet_id=?",
                          (self.sujet_id,))
-        for r in range(self.table.rowCount()):
-            qid = self.table.item(r, 0).data(Qt.UserRole)
-            try:
-                pts = float(self.table.item(r, 2).text().replace(",", "."))
-            except (ValueError, AttributeError):
-                pts = 1.0
+        for r, (qid, _c, _e, pts) in enumerate(self._donnees_table()):
             self.con.execute(
                 "INSERT INTO sujet_questions(sujet_id, question_id, ordre,"
                 " points) VALUES(?,?,?,?)", (self.sujet_id, qid, r, pts))
@@ -606,7 +744,7 @@ class SubjectsPage(QWidget):
         if sid is None:
             return
         self.b_temoin.setEnabled(False)
-        self.etat.setText("Compilation de la copie témoin…")
+        self.etat.setText("Compilation de l'aperçu…")
         self._worker_temoin = Worker(
             lambda progress=None: apercu_temoin(self.con, sid))
         self._worker_temoin.done.connect(self._temoin_ok)
@@ -620,33 +758,24 @@ class SubjectsPage(QWidget):
 
     def _temoin_err(self, msg):
         self.b_temoin.setEnabled(True)
-        self.etat.setText("Échec de la copie témoin.")
-        erreur(self, "Copie témoin", msg)
+        self.etat.setText("")
+        erreur(self, "Aperçu d'une copie", msg)
 
     def supprimer(self):
         if self.sujet_id is None:
             return
         if confirmer(self, "Supprimer",
-                     "Supprimer ce sujet, ses copies et ses corrections ?"):
+                     "Supprimer cette évaluation, ses copies et ses "
+                     "corrections ?"):
             self._autosave.stop()
             self.con.execute("DELETE FROM sujets WHERE id=?",
                              (self.sujet_id,))
             self.con.commit()
+            self.sujet_id = None
             self.nouveau()
             self.refresh()
 
     # -------------------------------------------------------- génération
-    def _maj_boutons(self):
-        genere = False
-        if self.sujet_id is not None:
-            s = self.con.execute("SELECT etat FROM sujets WHERE id=?",
-                                 (self.sujet_id,)).fetchone()
-            genere = bool(s and s["etat"] == "genere")
-        self.a_copies.setEnabled(genere)
-        self.a_corrige.setEnabled(genere)
-        self.a_dossier.setEnabled(self.sujet_id is not None)
-        self.b_ouvrir.setEnabled(self.sujet_id is not None)
-
     def _ouvrir(self, nom):
         if self.sujet_id is not None:
             ouvrir_fichier(subject_dir(self.con, self.sujet_id) / nom)
@@ -678,15 +807,13 @@ class SubjectsPage(QWidget):
 
     def _genere_ok(self, chemins):
         self.b_generer.setEnabled(True)
-        nb = self.con.execute(
-            "SELECT COUNT(*) n, COALESCE(SUM(nb_pages),0) p FROM copies "
-            "WHERE sujet_id=?", (self.sujet_id,)).fetchone()
-        self.etat.setText(
-            f"Généré : {nb['n']} copies, {nb['p']} pages. "
-            "Imprimez, faites composer, puis passez à l'onglet Correction.")
+        self.etat.setText("")
+        self.correction.set_sujet(self.sujet_id)
+        self.resultats.set_sujet(self.sujet_id)
         self.refresh()
+        self._maj_etapes()
 
     def _genere_err(self, msg):
         self.b_generer.setEnabled(True)
-        self.etat.setText("Échec de la génération.")
+        self.etat.setText("")
         erreur(self, "Génération", msg)

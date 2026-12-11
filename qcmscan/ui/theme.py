@@ -284,6 +284,26 @@ QRadioButton::indicator:disabled, QCheckBox::indicator:disabled {{
     border-color: {p['bord']};
 }}
 
+/* ------------------------------------------------- étapes (onglets) */
+QTabWidget::pane {{
+    border: none;
+    border-top: 1px solid {p['bord']};
+}}
+QTabBar::tab {{
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 6px 16px 7px 16px;
+    color: {p['texte2']};
+}}
+QTabBar::tab:selected {{
+    color: {p['texte']};
+    font-weight: 600;
+    border-bottom: 2px solid {p['accent']};
+}}
+QTabBar::tab:hover:!selected:enabled {{ color: {p['texte']}; }}
+QTabBar::tab:disabled {{ color: {p['desactive']}; }}
+
 /* ------------------------------------------------------------- divers */
 QScrollArea {{
     background: {p['surface']};

@@ -14,8 +14,16 @@ enseignants. Tout en français : interface, commentaires, commits.
   autour (`ratio_ext`, cases entourées = annulées).
 - `qcmscan/grading.py` — notation (une bonne réponse ; malus optionnel ;
   départage des multiples par `ratio_ext` ; décision manuelle prime).
-- `qcmscan/ui/` — pages Qt ; `theme.py` (deux palettes + QSS généré),
-  `widgets.py` (délégué deux lignes `ListeDeuxLignes`, `Worker` threads).
+- `qcmscan/ui/` — pages Qt : `evaluations_page.py` (un sujet de bout en
+  bout, quatre étapes en onglets : Composer, Copies, Correction,
+  Résultats ; étapes grisées tant qu'impossibles, ouverture sur l'étape
+  où en est le sujet), dont les deux dernières viennent de
+  `correction_page.py` ; `questions_page.py` (banque), `classes_page.py`.
+  `theme.py` (deux palettes + QSS généré), `widgets.py` (délégué deux
+  lignes `ListeDeuxLignes`, `Worker` threads).
+- Notes : toujours calculées en mode « auto » (les décisions de la
+  vérification manuelle priment), recalculées et archivées après chaque
+  analyse ou vérification ; plus de bouton « Calculer ».
 - `qcmscan/version.py` — version unique + dépôt ; `maj.py` — mise à
   jour en un clic (release GitHub → installation silencieuse).
 
